@@ -1,0 +1,16 @@
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
+!example.tfvars
+crash*.log
+override.tf
+*_override.tf
+kubeconfig*
+*.pem
+*.key
+.env
+.vscode/
+.DS_Store
