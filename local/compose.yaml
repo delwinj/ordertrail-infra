@@ -1,0 +1,71 @@
+name: ordertrail
+
+x-backend: &backend
+  image: ordertrail-backend:local
+  platform: linux/amd64
+  environment:
+    DB_HOST: db
+    DB_NAME: ordertrail
+    DB_USER: ordertrail
+    DB_PASSWORD: ${DB_PASSWORD:?run ./setup.sh first}
+    DB_SSL_CA_FILE: /certs/ca.crt
+  volumes:
+    - ./certs/ca.crt:/certs/ca.crt:ro
+
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: ordertrail
+      POSTGRES_USER: ordertrail
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?run ./setup.sh first}
+    # PostgreSQL rejects a key file it doesn't own, so copy it first.
+    entrypoint:
+      - bash
+      - -c
+      - |
+        install -o postgres -g postgres -m 600 /certs/server.key /tmp/server.key
+        install -o postgres -g postgres -m 644 /certs/server.crt /tmp/server.crt
+        exec docker-entrypoint.sh postgres -c ssl=on \
+          -c ssl_key_file=/tmp/server.key -c ssl_cert_file=/tmp/server.crt
+    volumes:
+      - ./certs:/certs:ro
+      - db-data:/var/lib/postgresql
+    healthcheck:
+      # -h matters: during first-time setup PostgreSQL listens on a socket only.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "ordertrail"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    <<: *backend
+    build: ../../ordertrail-backend
+    command: ["node", "dist/migrate.js"]
+    depends_on:
+      db: { condition: service_healthy }
+
+  backend:
+    <<: *backend
+    pull_policy: never
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/readyz').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 3s
+      timeout: 4s
+      retries: 20
+
+  frontend:
+    build: ../../ordertrail-frontend
+    image: ordertrail-frontend:local
+    platform: linux/amd64
+    volumes:
+      - ./api-proxy.conf:/etc/nginx/api.conf:ro
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      backend: { condition: service_healthy }
+
+volumes:
+  db-data:
